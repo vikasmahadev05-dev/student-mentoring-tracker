@@ -1,458 +1,432 @@
 """
-Module 4: Follow-up & Progress Tracking
+Module 4: Follow-up & Progress Tracking (Phase 2: Object-Oriented)
 Author: Vikas Mahadev (Member 4)
 Description:
     Tracks overdue tasks, due-today follow-ups, student progress scorecards,
-    at-risk students, and the overall cohort summary.
+    at-risk students, and the overall cohort summary using basic OOP classes:
+    - Composition: ProgressTracker uses MentoringStore
+    - Inheritance: ProgressMenu extends BaseMenu
 """
 
 from datetime import date
-from data.sample_data import actions, students
+
+from src.core.base_menu import BaseMenu
+from src.core.store import MentoringStore, _get_field
 
 
-# -------------------------------------------------------------
-# Helper Functions
-# -------------------------------------------------------------
-
-def get_student(student_id):
-    """Find and return a student dictionary by ID, or None if not found."""
-    for student in students:
-        if student["student_id"] == student_id:
-            return student
-    return None
-
-
-def get_student_name(student_id):
-    """Return the student's name if found, otherwise return their ID."""
-    student = get_student(student_id)
-    if student is not None:
-        return student["name"]
-    else:
-        return student_id
-
-
-def get_action_timeline_category(action):
+def get_action_timeline_category(action, reference_date=None):
     """
-    Classify an action by its status and follow-up date.
-    Returns: 'COMPLETED', 'OVERDUE', 'DUE_TODAY', 'UPCOMING', or 'PENDING'
+    Classify an action as COMPLETED, OVERDUE, DUE_TODAY, or UPCOMING.
+
+    Uses ActionItem.get_timeline_category() once Module 3 defines ActionItem,
+    and works with Phase 1 dictionary records in the meantime.
     """
-    if action["status"] == "Completed":
+    if hasattr(action, "get_timeline_category"):
+        if reference_date is not None:
+            return action.get_timeline_category(reference_date)
+        return action.get_timeline_category()
+
+    if _get_field(action, "status") == "Completed":
         return "COMPLETED"
 
-    today = date.today()
-    try:
-        follow_up = date.fromisoformat(action["follow_up_date"])
-    except (ValueError, KeyError):
+    today = reference_date or date.today()
+    follow_up_str = _get_field(action, "follow_up_date")
+    if not follow_up_str:
         return "PENDING"
 
+    follow_up = date.fromisoformat(str(follow_up_str))
     if follow_up < today:
         return "OVERDUE"
-    elif follow_up == today:
+    if follow_up == today:
         return "DUE_TODAY"
-    else:
-        return "UPCOMING"
+    return "UPCOMING"
 
 
-def summarize_actions(action_items):
-    """Count total, completed, pending, overdue, due-today tasks and %."""
-    total = len(action_items)
-    completed = 0
-    pending = 0
-    overdue = 0
-    due_today = 0
+# -------------------------------------------------------------
+# Business Logic Class (Composition: MentoringStore)
+# -------------------------------------------------------------
 
-    for action in action_items:
-        category = get_action_timeline_category(action)
-        if category == "COMPLETED":
-            completed = completed + 1
-        else:
-            pending = pending + 1
+class ProgressTracker:
+    """Computes follow-up radars, scorecards, at-risk flags, and cohort stats."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def summarize_actions(self, action_items):
+        """Count total, completed, pending, overdue, due-today tasks and %."""
+        total = len(action_items)
+        completed = 0
+        pending = 0
+        overdue = 0
+        due_today = 0
+
+        for action in action_items:
+            category = get_action_timeline_category(action)
+            if category == "COMPLETED":
+                completed += 1
+            else:
+                pending += 1
+                if category == "OVERDUE":
+                    overdue += 1
+                elif category == "DUE_TODAY":
+                    due_today += 1
+
+        percentage = (completed / total) * 100 if total > 0 else 0.0
+        return {
+            "total": total,
+            "completed": completed,
+            "pending": pending,
+            "overdue": overdue,
+            "due_today": due_today,
+            "percentage": percentage,
+        }
+
+    def get_daily_radar(self):
+        """Return (overdue_items_with_days_late, due_today_items)."""
+        today = date.today()
+        overdue_items = []
+        due_today_items = []
+
+        for action in self.store.actions:
+            category = get_action_timeline_category(action, today)
             if category == "OVERDUE":
-                overdue = overdue + 1
+                follow_up = date.fromisoformat(str(_get_field(action, "follow_up_date")))
+                days_late = (today - follow_up).days
+                overdue_items.append((action, days_late))
             elif category == "DUE_TODAY":
-                due_today = due_today + 1
+                due_today_items.append(action)
 
-    if total > 0:
-        percentage = (completed / total) * 100
-    else:
-        percentage = 0.0
+        return overdue_items, due_today_items
 
-    return {
-        "total": total,
-        "completed": completed,
-        "pending": pending,
-        "overdue": overdue,
-        "due_today": due_today,
-        "percentage": percentage,
-    }
+    def get_pending_timeline(self):
+        """Return pending actions along with category and timeline label."""
+        today = date.today()
+        timeline = []
 
+        for action in self.store.actions:
+            if _get_field(action, "status") != "Pending":
+                continue
 
-# -------------------------------------------------------------
-# 1. Daily Follow-up Radar (Due Today & Overdue)
-# -------------------------------------------------------------
-
-def daily_follow_up_radar():
-    """Show overdue tasks and tasks due for follow-up today."""
-    today = date.today()
-    print("\n" + "=" * 50)
-    print("           DAILY FOLLOW-UP RADAR")
-    print(f"           Today's Date: {today}")
-    print("=" * 50)
-
-    overdue_items = []
-    due_today_items = []
-
-    for action in actions:
-        category = get_action_timeline_category(action)
-        if category == "OVERDUE":
-            overdue_items.append(action)
-        elif category == "DUE_TODAY":
-            due_today_items.append(action)
-
-    # Section 1: Overdue tasks
-    print("\n[!] OVERDUE ACTIONS (IMMEDIATE ATTENTION NEEDED):")
-    print("-" * 50)
-    if len(overdue_items) == 0:
-        print("  [✔] None! All actions are on schedule.")
-    else:
-        number = 1
-        for action in overdue_items:
-            s_name = get_student_name(action["student_id"])
-            follow_up = date.fromisoformat(action["follow_up_date"])
-            days_late = (today - follow_up).days
-            print(f"  {number}. [{action['action_id']}] {s_name} ({action['student_id']})")
-            print(f"     Task      : {action['description']}")
-            print(f"     Follow-up : {action['follow_up_date']} ({days_late} day(s) overdue!)")
-            number = number + 1
-
-    # Section 2: Tasks due today
-    print("\n[★] ACTIONS DUE FOR FOLLOW-UP TODAY:")
-    print("-" * 50)
-    if len(due_today_items) == 0:
-        print("  [i] No actions scheduled for follow-up today.")
-    else:
-        number = 1
-        for action in due_today_items:
-            s_name = get_student_name(action["student_id"])
-            print(f"  {number}. [{action['action_id']}] {s_name} ({action['student_id']})")
-            print(f"     Task      : {action['description']}")
-            print(f"     Due Date  : {action['due_date']}")
-            number = number + 1
-    print("=" * 50)
-
-
-# -------------------------------------------------------------
-# 2. View Pending Actions by Timeline
-# -------------------------------------------------------------
-
-def view_pending_timeline():
-    """Show all pending actions with days overdue or days remaining."""
-    print("\n" + "=" * 50)
-    print("       PENDING ACTIONS TIMELINE & DEADLINES")
-    print("=" * 50)
-
-    pending_actions = []
-    for action in actions:
-        if action["status"] == "Pending":
-            pending_actions.append(action)
-
-    if len(pending_actions) == 0:
-        print("[!] No pending actions found in the system.")
-        return
-
-    today = date.today()
-    number = 1
-    for action in pending_actions:
-        s_name = get_student_name(action["student_id"])
-        category = get_action_timeline_category(action)
-
-        try:
-            follow_up = date.fromisoformat(action["follow_up_date"])
+            category = get_action_timeline_category(action, today)
+            follow_up = date.fromisoformat(str(_get_field(action, "follow_up_date")))
             diff = (follow_up - today).days
+
             if diff < 0:
                 timeline_str = f"{abs(diff)} days OVERDUE"
             elif diff == 0:
                 timeline_str = "DUE TODAY"
             else:
                 timeline_str = f"Due in {diff} day(s)"
-        except ValueError:
-            timeline_str = "Date unavailable"
 
-        print(f"\nTask #{number} - [{category}]")
-        print(f"  Action ID      : {action['action_id']}")
-        print(f"  Student        : {s_name} ({action['student_id']})")
-        print(f"  Description    : {action['description']}")
-        print(f"  Follow-up Date : {action['follow_up_date']} ({timeline_str})")
-        print("-" * 50)
-        number = number + 1
+            timeline.append((action, category, timeline_str))
 
+        return timeline
 
-# -------------------------------------------------------------
-# 3. View Completed Actions (Archive)
-# -------------------------------------------------------------
+    def get_completed_archive(self):
+        """Return all completed action items."""
+        return [
+            action
+            for action in self.store.actions
+            if _get_field(action, "status") == "Completed"
+        ]
 
-def view_completed():
-    """Show all completed action items."""
-    print("\n" + "=" * 50)
-    print("         COMPLETED ACTIONS (ARCHIVE)")
-    print("=" * 50)
+    def get_student_scorecard(self, student_id):
+        """Build a scorecard dict for one student, or return (None, message)."""
+        cleaned_id = str(student_id).strip().upper()
+        if not cleaned_id:
+            return None, "[!] Student ID cannot be empty."
 
-    completed_actions = []
-    for action in actions:
-        if action["status"] == "Completed":
-            completed_actions.append(action)
+        student = self.store.find_student(cleaned_id)
+        if student is None:
+            return None, f"[!] Student ID '{cleaned_id}' does not exist."
 
-    if len(completed_actions) == 0:
-        print("[!] No completed actions recorded yet.")
-        return
+        student_actions = self.store.get_actions_for_student(cleaned_id)
+        student_name = _get_field(student, "name", cleaned_id)
+        if not student_actions:
+            return (
+                None,
+                f"No action items have been assigned yet to {student_name} ({cleaned_id}).",
+            )
 
-    number = 1
-    for action in completed_actions:
-        s_name = get_student_name(action["student_id"])
-        print(f"\nCompleted #{number} [{action['action_id']}]")
-        print(f"  Student     : {s_name} ({action['student_id']})")
-        print(f"  Task        : {action['description']}")
-        print("  Completed   : [✔] Successfully finished")
-        print("-" * 50)
-        number = number + 1
+        stats = self.summarize_actions(student_actions)
+        if stats["overdue"] > 0:
+            rating = "Needs Attention (Has Overdue Tasks)"
+        elif stats["percentage"] >= 75.0:
+            rating = "Excellent (On Track)"
+        elif stats["percentage"] >= 50.0:
+            rating = "Satisfactory (Making Progress)"
+        else:
+            rating = "Pending Progress (< 50% Completed)"
 
+        mentor_label = self.store.format_mentor_label(_get_field(student, "mentor_id"))
+        scorecard = {
+            "student": student,
+            "mentor_label": mentor_label,
+            "stats": stats,
+            "performance_rating": rating,
+            "actions": student_actions,
+        }
+        return scorecard, ""
 
-# -------------------------------------------------------------
-# 4. Student-wise Progress Scorecard
-# -------------------------------------------------------------
+    def get_students_needing_attention(self):
+        """Find students with overdue tasks or < 50% completion (with > 1 task)."""
+        flagged = []
 
-def student_summary():
-    """Show one student's completion percentage and performance status."""
-    print("\n" + "=" * 50)
-    print("      STUDENT-WISE PROGRESS SCORECARD")
-    print("=" * 50)
+        for student in self.store.students:
+            student_id = _get_field(student, "student_id") or _get_field(student, "id")
+            s_actions = self.store.get_actions_for_student(student_id)
+            if not s_actions:
+                continue
 
-    student_id = input("Enter Student ID (e.g. S101): ").strip().upper()
-    student = get_student(student_id)
+            stats = self.summarize_actions(s_actions)
+            has_overdue = stats["overdue"] > 0
+            has_low_progress = stats["percentage"] < 50.0 and stats["total"] > 1
 
-    if student is None:
-        print(f"[!] Student ID '{student_id}' does not exist.")
-        return
+            if has_overdue or has_low_progress:
+                flagged.append({"student": student, "stats": stats})
 
-    student_actions = []
-    for action in actions:
-        if action["student_id"] == student_id:
-            student_actions.append(action)
+        return flagged
 
-    if len(student_actions) == 0:
-        print(f"\nNo action items have been assigned yet to {student['name']} ({student_id}).")
-        return
+    def get_cohort_dashboard(self):
+        """Return (total_students, overall_action_stats)."""
+        return len(self.store.students), self.summarize_actions(self.store.actions)
 
-    stats = summarize_actions(student_actions)
+    def get_leaderboard(self):
+        """Rank students with at least 1 action from highest completion % to lowest."""
+        leaderboard = []
 
-    if stats["overdue"] > 0:
-        performance_rating = "Needs Attention (Has Overdue Tasks)"
-    elif stats["percentage"] >= 75.0:
-        performance_rating = "Excellent (On Track)"
-    elif stats["percentage"] >= 50.0:
-        performance_rating = "Satisfactory (Making Progress)"
-    else:
-        performance_rating = "Pending Progress (< 50% Completed)"
+        for student in self.store.students:
+            student_id = _get_field(student, "student_id") or _get_field(student, "id")
+            s_actions = self.store.get_actions_for_student(student_id)
+            if not s_actions:
+                continue
 
-    if student.get("mentor_id"):
-        mentor_text = student["mentor_id"]
-    else:
-        mentor_text = "Not Assigned"
+            stats = self.summarize_actions(s_actions)
+            if stats["overdue"] > 0:
+                status = "Needs Attention"
+            elif stats["percentage"] >= 75.0:
+                status = "Excellent"
+            elif stats["percentage"] >= 50.0:
+                status = "Satisfactory"
+            else:
+                status = "In Progress"
 
-    print("\n" + "=" * 50)
-    print(f"         MENTORING SCORECARD: {student['name'].upper()}")
-    print("=" * 50)
-    print(f"Student ID         : {student['student_id']}")
-    print(f"Department & Year  : {student['department']} (Year {student['year']})")
-    print(f"Assigned Mentor    : {mentor_text}")
-    print("-" * 50)
-    print(f"Total Assigned     : {stats['total']}")
-    print(f"Completed Tasks    : {stats['completed']}")
-    print(f"Pending Tasks      : {stats['pending']}")
-    print(f"  - Overdue Tasks  : {stats['overdue']}")
-    print(f"  - Due Today      : {stats['due_today']}")
-    print(f"Overall Progress   : {stats['percentage']:.1f}%")
-    print(f"Performance Status : {performance_rating}")
-    print("-" * 50)
-    print("Assigned Actions Breakdown:")
-    for action in student_actions:
-        cat = get_action_timeline_category(action)
-        print(f"  [{cat:<9}] {action['action_id']} - {action['description'][:30]}")
-    print("=" * 50)
-
-
-# -------------------------------------------------------------
-# 5. Flag Students Requiring Attention (At-Risk)
-# -------------------------------------------------------------
-
-def students_needing_attention():
-    """Find students who have overdue tasks or < 50% completion."""
-    print("\n" + "=" * 50)
-    print("     STUDENTS REQUIRING MENTOR ATTENTION")
-    print("=" * 50)
-
-    flagged_students = []
-    for student in students:
-        s_actions = []
-        for action in actions:
-            if action["student_id"] == student["student_id"]:
-                s_actions.append(action)
-
-        if len(s_actions) == 0:
-            continue
-
-        stats = summarize_actions(s_actions)
-        has_overdue = stats["overdue"] > 0
-        has_low_progress = stats["percentage"] < 50.0 and stats["total"] > 1
-
-        if has_overdue or has_low_progress:
-            flagged_students.append({
+            leaderboard.append({
                 "student": student,
-                "overdue": stats["overdue"],
-                "total": stats["total"],
-                "completed": stats["completed"],
-                "percentage": stats["percentage"],
+                "stats": stats,
+                "status": status,
             })
 
-    if len(flagged_students) == 0:
-        print("[✔] Excellent! No students currently require urgent intervention.")
-        return
-
-    print(f"Found {len(flagged_students)} student(s) requiring mentor follow-up:\n")
-    number = 1
-    for item in flagged_students:
-        st = item["student"]
-        print(f"{number}. {st['name']} ({st['student_id']}) - Dept: {st['department']}")
-        print(f"   • Overdue Tasks   : {item['overdue']}")
-        print(f"   • Progress Rate   : {item['percentage']:.1f}% ({item['completed']}/{item['total']} completed)")
-        print(f"   • Recommended     : Contact student via {st['contact']} to arrange review")
-        print("-" * 50)
-        number = number + 1
+        leaderboard.sort(key=lambda item: item["stats"]["percentage"], reverse=True)
+        for rank, entry in enumerate(leaderboard, start=1):
+            entry["rank"] = rank
+        return leaderboard
 
 
 # -------------------------------------------------------------
-# 6. Overall Cohort Mentoring Dashboard
+# CLI Menu Class (Inheritance: BaseMenu, Composition: ProgressTracker)
 # -------------------------------------------------------------
 
-def cohort_dashboard():
-    """Show total students, tasks, and overall completion percentage."""
-    print("\n" + "=" * 50)
-    print("       OVERALL COHORT MENTORING DASHBOARD")
-    print("=" * 50)
+class ProgressMenu(BaseMenu):
+    """Interactive submenu for Follow-up & Progress Tracking."""
 
-    stats = summarize_actions(actions)
+    def __init__(self, tracker, store):
+        super().__init__(title="FOLLOW-UP & PROGRESS TRACKING", banner_width=50)
+        self.tracker = tracker
+        self.store = store
 
-    print(f"Total Registered Students : {len(students)}")
-    print(f"Total Action Items Tracked: {stats['total']}")
-    print("-" * 50)
-    print(f"Completed Actions         : {stats['completed']}")
-    print(f"Pending Actions           : {stats['pending']}")
-    print(f"  • Overdue Actions       : {stats['overdue']} (Needs Follow-up)")
-    print(f"  • Due Today             : {stats['due_today']}")
-    print("-" * 50)
-    print(f"Overall Cohort Completion : {stats['percentage']:.1f}%")
-    print("=" * 50)
+    def get_menu_items(self):
+        return [
+            ("Daily Follow-up Radar (Due Today & Overdue)", self.handle_daily_radar),
+            ("View All Pending Actions by Timeline", self.handle_pending_timeline),
+            ("View Completed Actions (Archive)", self.handle_completed_archive),
+            ("Student-wise Progress Scorecard", self.handle_student_scorecard),
+            ("Flag Students Requiring Attention (At-Risk)", self.handle_at_risk_students),
+            ("Overall Cohort Mentoring Dashboard", self.handle_cohort_dashboard),
+            ("Student Progress Leaderboard", self.handle_leaderboard),
+        ]
 
+    # 1. Daily Follow-up Radar
+    def handle_daily_radar(self):
+        """Show overdue tasks and tasks due for follow-up today."""
+        today = date.today()
+        print("\n" + "=" * self.banner_width)
+        print("           DAILY FOLLOW-UP RADAR")
+        print(f"           Today's Date: {today}")
+        print("=" * self.banner_width)
 
-# -------------------------------------------------------------
-# 7. Student Progress Leaderboard
-# -------------------------------------------------------------
+        overdue_items, due_today_items = self.tracker.get_daily_radar()
 
-def student_leaderboard():
-    """Rank students from highest completion percentage to lowest."""
-    print("\n" + "=" * 50)
-    print("          STUDENT PROGRESS LEADERBOARD")
-    print("=" * 50)
-
-    leaderboard = []
-    for student in students:
-        s_actions = []
-        for action in actions:
-            if action["student_id"] == student["student_id"]:
-                s_actions.append(action)
-
-        if len(s_actions) == 0:
-            continue
-
-        stats = summarize_actions(s_actions)
-        if stats["overdue"] > 0:
-            status = "Needs Attention"
-        elif stats["percentage"] >= 75.0:
-            status = "Excellent"
-        elif stats["percentage"] >= 50.0:
-            status = "Satisfactory"
+        print("\n[!] OVERDUE ACTIONS (IMMEDIATE ATTENTION NEEDED):")
+        self.print_divider()
+        if not overdue_items:
+            print("  [✔] None! All actions are on schedule.")
         else:
-            status = "In Progress"
+            for number, (action, days_late) in enumerate(overdue_items, start=1):
+                s_id = _get_field(action, "student_id")
+                s_name = self.store.get_student_name(s_id)
+                print(f"  {number}. [{_get_field(action, 'action_id')}] {s_name} ({s_id})")
+                print(f"     Task      : {_get_field(action, 'description')}")
+                print(f"     Follow-up : {_get_field(action, 'follow_up_date')} ({days_late} day(s) overdue!)")
 
-        leaderboard.append({
-            "student_id": student["student_id"],
-            "name": student["name"],
-            "department": student["department"],
-            "completed": stats["completed"],
-            "total": stats["total"],
-            "percentage": stats["percentage"],
-            "status": status,
-        })
-
-    if len(leaderboard) == 0:
-        print("[!] No student action items available yet.")
-        return
-
-    # Sort from highest percentage to lowest
-    count = len(leaderboard)
-    for i in range(count):
-        for j in range(i + 1, count):
-            if leaderboard[j]["percentage"] > leaderboard[i]["percentage"]:
-                temp = leaderboard[i]
-                leaderboard[i] = leaderboard[j]
-                leaderboard[j] = temp
-
-    rank = 1
-    for entry in leaderboard:
-        print(f"  #{rank} {entry['name']} ({entry['student_id']} - {entry['department']})")
-        print(f"     Progress: {entry['percentage']:.1f}% ({entry['completed']}/{entry['total']} tasks) - {entry['status']}")
-        rank = rank + 1
-    print("=" * 50)
-
-
-# -------------------------------------------------------------
-# Module Submenu (called by main.py)
-# -------------------------------------------------------------
-
-def progress_menu():
-    """Submenu loop for Follow-up & Progress Tracking."""
-    while True:
-        print("\n" + "=" * 50)
-        print("       FOLLOW-UP & PROGRESS TRACKING")
-        print("=" * 50)
-        print("1. Daily Follow-up Radar (Due Today & Overdue)")
-        print("2. View All Pending Actions by Timeline")
-        print("3. View Completed Actions (Archive)")
-        print("4. Student-wise Progress Scorecard")
-        print("5. Flag Students Requiring Attention (At-Risk)")
-        print("6. Overall Cohort Mentoring Dashboard")
-        print("7. Student Progress Leaderboard")
-        print("8. Back to Main Menu")
-        print("=" * 50)
-
-        choice = input("Enter your choice (1-8): ").strip()
-
-        if choice == "1":
-            daily_follow_up_radar()
-        elif choice == "2":
-            view_pending_timeline()
-        elif choice == "3":
-            view_completed()
-        elif choice == "4":
-            student_summary()
-        elif choice == "5":
-            students_needing_attention()
-        elif choice == "6":
-            cohort_dashboard()
-        elif choice == "7":
-            student_leaderboard()
-        elif choice == "8":
-            print("\nReturning to Main Menu...")
-            break
+        print("\n[★] ACTIONS DUE FOR FOLLOW-UP TODAY:")
+        self.print_divider()
+        if not due_today_items:
+            print("  [i] No actions scheduled for follow-up today.")
         else:
-            print("[!] Invalid choice! Please select 1 to 8.")
+            for number, action in enumerate(due_today_items, start=1):
+                s_id = _get_field(action, "student_id")
+                s_name = self.store.get_student_name(s_id)
+                print(f"  {number}. [{_get_field(action, 'action_id')}] {s_name} ({s_id})")
+                print(f"     Task      : {_get_field(action, 'description')}")
+                print(f"     Due Date  : {_get_field(action, 'due_date')}")
+        print("=" * self.banner_width)
+
+    # 2. Pending Actions Timeline
+    def handle_pending_timeline(self):
+        """Show all pending actions with days overdue or days remaining."""
+        self.print_header("PENDING ACTIONS TIMELINE & DEADLINES")
+        timeline = self.tracker.get_pending_timeline()
+        if not timeline:
+            print("[!] No pending actions found in the system.")
+            return
+
+        for number, (action, category, timeline_str) in enumerate(timeline, start=1):
+            s_id = _get_field(action, "student_id")
+            s_name = self.store.get_student_name(s_id)
+            print(f"\nTask #{number} - [{category}]")
+            print(f"  Action ID      : {_get_field(action, 'action_id')}")
+            print(f"  Student        : {s_name} ({s_id})")
+            print(f"  Description    : {_get_field(action, 'description')}")
+            print(f"  Follow-up Date : {_get_field(action, 'follow_up_date')} ({timeline_str})")
+            self.print_divider()
+
+    # 3. Completed Actions Archive
+    def handle_completed_archive(self):
+        """Show all completed action items."""
+        self.print_header("COMPLETED ACTIONS (ARCHIVE)")
+        completed_actions = self.tracker.get_completed_archive()
+        if not completed_actions:
+            print("[!] No completed actions recorded yet.")
+            return
+
+        for number, action in enumerate(completed_actions, start=1):
+            s_id = _get_field(action, "student_id")
+            s_name = self.store.get_student_name(s_id)
+            print(f"\nCompleted #{number} [{_get_field(action, 'action_id')}]")
+            print(f"  Student     : {s_name} ({s_id})")
+            print(f"  Task        : {_get_field(action, 'description')}")
+            print("  Completed   : [✔] Successfully finished")
+            self.print_divider()
+
+    # 4. Student-wise Progress Scorecard
+    def handle_student_scorecard(self):
+        """Show one student's completion percentage and performance status."""
+        self.print_header("STUDENT-WISE PROGRESS SCORECARD")
+        student_id = input("Enter Student ID (e.g. S101): ").strip().upper()
+        scorecard, message = self.tracker.get_student_scorecard(student_id)
+        if scorecard is None:
+            print(f"\n{message}" if "No action items" in message else message)
+            return
+
+        st = scorecard["student"]
+        s_id = _get_field(st, "student_id") or _get_field(st, "id")
+        s_name = _get_field(st, "name")
+        stats = scorecard["stats"]
+
+        self.print_header(f"MENTORING SCORECARD: {str(s_name).upper()}")
+        print(f"Student ID         : {s_id}")
+        print(f"Department & Year  : {_get_field(st, 'department')} (Year {_get_field(st, 'year')})")
+        print(f"Assigned Mentor    : {scorecard['mentor_label']}")
+        self.print_divider()
+        print(f"Total Assigned     : {stats['total']}")
+        print(f"Completed Tasks    : {stats['completed']}")
+        print(f"Pending Tasks      : {stats['pending']}")
+        print(f"  - Overdue Tasks  : {stats['overdue']}")
+        print(f"  - Due Today      : {stats['due_today']}")
+        print(f"Overall Progress   : {stats['percentage']:.1f}%")
+        print(f"Performance Status : {scorecard['performance_rating']}")
+        self.print_divider()
+        print("Assigned Actions Breakdown:")
+        for action in scorecard["actions"]:
+            cat = get_action_timeline_category(action)
+            desc = str(_get_field(action, "description", ""))[:30]
+            print(f"  [{cat:<9}] {_get_field(action, 'action_id')} - {desc}")
+        print("=" * self.banner_width)
+
+    # 5. Flag Students Requiring Attention
+    def handle_at_risk_students(self):
+        """Display students flagged for mentor follow-up."""
+        self.print_header("STUDENTS REQUIRING MENTOR ATTENTION")
+        flagged_students = self.tracker.get_students_needing_attention()
+        if not flagged_students:
+            print("[✔] Excellent! No students currently require urgent intervention.")
+            return
+
+        print(f"Found {len(flagged_students)} student(s) requiring mentor follow-up:\n")
+        for number, entry in enumerate(flagged_students, start=1):
+            st = entry["student"]
+            stats = entry["stats"]
+            s_id = _get_field(st, "student_id") or _get_field(st, "id")
+            print(f"{number}. {_get_field(st, 'name')} ({s_id}) - Dept: {_get_field(st, 'department')}")
+            print(f"   • Overdue Tasks   : {stats['overdue']}")
+            print(f"   • Progress Rate   : {stats['percentage']:.1f}% ({stats['completed']}/{stats['total']} completed)")
+            print(f"   • Recommended     : Contact student via {_get_field(st, 'contact')} to arrange review")
+            self.print_divider()
+
+    # 6. Overall Cohort Mentoring Dashboard
+    def handle_cohort_dashboard(self):
+        """Show total students, tasks, and overall completion percentage."""
+        self.print_header("OVERALL COHORT MENTORING DASHBOARD")
+        total_students, stats = self.tracker.get_cohort_dashboard()
+
+        print(f"Total Registered Students : {total_students}")
+        print(f"Total Action Items Tracked: {stats['total']}")
+        self.print_divider()
+        print(f"Completed Actions         : {stats['completed']}")
+        print(f"Pending Actions           : {stats['pending']}")
+        print(f"  • Overdue Actions       : {stats['overdue']} (Needs Follow-up)")
+        print(f"  • Due Today             : {stats['due_today']}")
+        self.print_divider()
+        print(f"Overall Cohort Completion : {stats['percentage']:.1f}%")
+        print("=" * self.banner_width)
+
+    # 7. Student Progress Leaderboard
+    def handle_leaderboard(self):
+        """Rank students from highest completion percentage to lowest."""
+        self.print_header("STUDENT PROGRESS LEADERBOARD")
+        leaderboard = self.tracker.get_leaderboard()
+        if not leaderboard:
+            print("[!] No student action items available yet.")
+            return
+
+        for entry in leaderboard:
+            st = entry["student"]
+            stats = entry["stats"]
+            s_id = _get_field(st, "student_id") or _get_field(st, "id")
+            print(f"  #{entry['rank']} {_get_field(st, 'name')} ({s_id} - {_get_field(st, 'department')})")
+            print(
+                f"     Progress: {stats['percentage']:.1f}% "
+                f"({stats['completed']}/{stats['total']} tasks) - {entry['status']}"
+            )
+        print("=" * self.banner_width)
+
+
+# -------------------------------------------------------------
+# Compatibility / Standalone Runner
+# -------------------------------------------------------------
+
+def progress_menu(store=None):
+    """Launch the Follow-up & Progress Tracking submenu."""
+    active_store = store
+    if active_store is None:
+        active_store = MentoringStore()
+        active_store.load_sample_data()
+
+    tracker = ProgressTracker(active_store)
+    menu = ProgressMenu(tracker, active_store)
+    menu.run()
+
+
+if __name__ == "__main__":
+    progress_menu()
