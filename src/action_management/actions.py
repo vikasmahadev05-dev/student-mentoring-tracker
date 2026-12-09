@@ -1,291 +1,290 @@
-"""
-Module 3: Action Item Management
-Author: Member 3
-Description:
-    Records tasks agreed upon during mentoring meetings.
-    Each action is linked to a student and optionally to the meeting.
-"""
-
 from datetime import date
-from data.sample_data import actions, students
+from src.core.base_menu import BaseMenu
 
 
-def get_valid_input(message):
-    """Prompt until a non-empty string is entered."""
-    while True:
-        value = input(message).strip()
-        if value:
-            return value
-        print("Input cannot be empty! Please try again.")
+class ActionItem:
+    def __init__(
+        self,
+        action_id,
+        student_id,
+        meeting_id,
+        description,
+        assigned_date,
+        due_date,
+        follow_up_date,
+        status="Pending",
+    ):
+        self.action_id = action_id
+        self.student_id = student_id
+        self.meeting_id = meeting_id
+        self.description = description
+        self.assigned_date = str(assigned_date)
+        self.due_date = str(due_date)
+        self.follow_up_date = str(follow_up_date)
+        self.status = status
 
+    @classmethod
+    def from_dict(cls, data):
+        return cls(
+            action_id=data["action_id"],
+            student_id=data["student_id"],
+            meeting_id=data.get("meeting_id"),
+            description=data.get("description", ""),
+            assigned_date=data.get("assigned_date", str(date.today())),
+            due_date=data.get("due_date", ""),
+            follow_up_date=data.get("follow_up_date", ""),
+            status=data.get("status", "Pending"),
+        )
 
-def get_valid_date(message, minimum_date=None):
-    """Prompt until a valid YYYY-MM-DD date (>= minimum_date) is entered."""
-    while True:
-        date_input = input(message).strip()
+    def is_completed(self):
+        return self.status == "Completed"
+
+    def is_pending(self):
+        return self.status == "Pending"
+
+    def mark_completed(self):
+        if self.is_completed():
+            return False
+        self.status = "Completed"
+        return True
+
+    def update_description(self, new_description):
+        self.description = new_description
+
+    def update_due_date(self, new_due_date):
+        self.due_date = str(new_due_date)
+
+    def update_follow_up_date(self, new_follow_up_date):
+        self.follow_up_date = str(new_follow_up_date)
+
+    def get_timeline_category(self, reference_date=None):
+        if self.is_completed():
+            return "COMPLETED"
+
+        if not self.follow_up_date:
+            return "PENDING"
+
+        today = reference_date or date.today()
         try:
-            valid_date = date.fromisoformat(date_input)
-            if minimum_date and valid_date < minimum_date:
-                print("Date cannot be earlier than assigned date!")
-                continue
-            return valid_date
+            follow_up = date.fromisoformat(self.follow_up_date)
         except ValueError:
-            print("Invalid date! Enter date in YYYY-MM-DD format.")
+            return "PENDING"
+
+        if follow_up < today:
+            return "OVERDUE"
+        if follow_up == today:
+            return "DUE_TODAY"
+        return "UPCOMING"
 
 
-def find_student(student_id):
-    """Return the student dictionary matching student_id, or None."""
-    for student in students:
-        if student["student_id"] == student_id:
-            return student
-    return None
+class ActionManager:
+    def __init__(self, store):
+        self.store = store
+
+    def create_action(self, student_id, meeting_id, description, due_date, follow_up_date):
+        action_id = self.store.generate_action_id()
+        assigned_date = str(date.today())
+        action = ActionItem(
+            action_id=action_id,
+            student_id=student_id,
+            meeting_id=meeting_id,
+            description=description,
+            assigned_date=assigned_date,
+            due_date=str(due_date),
+            follow_up_date=str(follow_up_date),
+            status="Pending",
+        )
+        self.store.actions.append(action)
+        return action
+
+    def get_all_actions(self):
+        return self.store.actions
+
+    def search_actions_by_student(self, student_id):
+        return self.store.get_actions_for_student(student_id)
+
+    def get_action(self, action_id):
+        return self.store.find_action(action_id)
+
+    def update_action(self, action_id, field, value):
+        action = self.store.find_action(action_id)
+        if action is None:
+            return False, "\n[!] Action Item Not Found!"
+
+        if field == "description":
+            action.update_description(value)
+        elif field == "due_date":
+            action.update_due_date(value)
+        elif field == "follow_up_date":
+            action.update_follow_up_date(value)
+        else:
+            return False, "\n[!] Invalid Choice!"
+
+        return True, "\n[✔] Action Item Updated Successfully!"
+
+    def complete_action(self, action_id):
+        action = self.store.find_action(action_id)
+        if action is None:
+            return False, "\n[!] Action Item Not Found!"
+
+        if not action.mark_completed():
+            return False, "\n[!] Action Item is Already Completed!"
+
+        return True, "\n[✔] Action Item Marked as Completed Successfully!"
+
+    def get_pending_actions(self):
+        return [a for a in self.store.actions if a.is_pending()]
+
+    def get_completed_actions(self):
+        return [a for a in self.store.actions if a.is_completed()]
 
 
-def find_action(action_id):
-    """Return the action dictionary matching action_id, or None."""
-    for action in actions:
-        if action["action_id"] == action_id:
-            return action
-    return None
+class ActionMenu(BaseMenu):
+    def __init__(self, manager, store):
+        super().__init__("ACTION ITEM MANAGEMENT", banner_width=40)
+        self.manager = manager
+        self.store = store
 
+    def get_menu_items(self):
+        return [
+            ("Add Action Item", self.handle_create_action),
+            ("View All Action Items", self.handle_view_actions),
+            ("Search Actions by Student ID", self.handle_search_actions),
+            ("Update Action Details", self.handle_update_action),
+            ("Mark Action as Completed", self.handle_complete_action),
+            ("View Pending Actions", self.handle_view_pending),
+            ("View Completed Actions", self.handle_view_completed),
+        ]
 
-def generate_action_id():
-    """Generate a unique Action ID like A101, A102, etc."""
-    action_num = len(actions) + 101
-    while find_action(f"A{action_num}"):
-        action_num += 1
-    return f"A{action_num}"
+    def handle_create_action(self):
+        self.print_header("ADD ACTION ITEM")
+        student_id = self.prompt_non_empty("Enter Student ID: ").upper()
+        student = self.store.find_student(student_id)
+        if student is not None:
+            print(f"Student: {student.name} ({student_id})")
+        else:
+            print(f"Notice: Student ID '{student_id}' recorded.")
 
+        meeting_id = input("Enter Meeting ID (press Enter if none): ").strip().upper() or None
+        description = self.prompt_non_empty("Enter Action Description: ")
 
-def create_action():
-    """Create an action item linked to a student and optional meeting."""
-    print("\n" + "=" * 40)
-    print("           ADD ACTION ITEM")
-    print("=" * 40)
+        assigned_date = date.today()
+        print(f"Assigned Date (Today): {assigned_date}")
 
-    student_id = get_valid_input("Enter Student ID: ").upper()
-    student = find_student(student_id)
-    if student:
-        print(f"Student: {student['name']} ({student_id})")
-    else:
-        print(f"Notice: Student ID '{student_id}' recorded.")
+        due_date = self.prompt_date("Enter Due Date (YYYY-MM-DD): ", assigned_date)
+        follow_up_date = self.prompt_date("Enter Follow-up Date (YYYY-MM-DD): ", assigned_date)
 
-    meeting_id = input("Enter Meeting ID (press Enter if none): ").strip().upper() or None
-    description = get_valid_input("Enter Action Description: ")
+        action = self.manager.create_action(
+            student_id=student_id,
+            meeting_id=meeting_id,
+            description=description,
+            due_date=due_date,
+            follow_up_date=follow_up_date,
+        )
 
-    assigned_date = date.today()
-    print(f"Assigned Date (Today): {assigned_date}")
+        student_name = self.store.get_student_name(student_id)
+        print("\n[✔] Action Item Added Successfully!")
+        print(f"    Action ID      : {action.action_id}")
+        print(f"    Student        : {student_name} ({student_id})")
+        print(f"    Follow-up Date : {action.follow_up_date}")
+        print(f"    Status         : {action.status}")
 
-    due_date = get_valid_date("Enter Due Date (YYYY-MM-DD): ", assigned_date)
-    follow_up_date = get_valid_date("Enter Follow-up Date (YYYY-MM-DD): ", assigned_date)
+    def handle_view_actions(self):
+        all_actions = self.manager.get_all_actions()
+        if not all_actions:
+            print("\n[!] No Action Items Found!")
+            return
 
-    action_id = generate_action_id()
-    actions.append({
-        "action_id": action_id,
-        "student_id": student_id,
-        "meeting_id": meeting_id,
-        "description": description,
-        "assigned_date": str(assigned_date),
-        "due_date": str(due_date),
-        "follow_up_date": str(follow_up_date),
-        "status": "Pending",
-    })
+        self.print_header("ALL ACTION ITEMS")
+        for action in all_actions:
+            meeting_str = action.meeting_id or "None (Standalone)"
+            print("\nAction ID      :", action.action_id)
+            print("Student ID     :", action.student_id)
+            print("Meeting ID     :", meeting_str)
+            print("Description    :", action.description)
+            print("Assigned Date  :", action.assigned_date)
+            print("Due Date       :", action.due_date)
+            print("Follow-up Date :", action.follow_up_date)
+            print("Status         :", action.status)
+            self.print_divider()
 
-    student_name = student["name"] if student else student_id
-    print("\n[✔] Action Item Added Successfully!")
-    print(f"    Action ID      : {action_id}")
-    print(f"    Student        : {student_name} ({student_id})")
-    print(f"    Follow-up Date : {follow_up_date}")
-    print(f"    Status         : Pending")
+    def handle_search_actions(self):
+        student_id = self.prompt_non_empty("\nEnter Student ID to search: ").upper()
+        matches = self.manager.search_actions_by_student(student_id)
 
+        if not matches:
+            print(f"\n[!] No Action Items Found for Student: {student_id}")
+            return
 
-def view_actions():
-    """Display all action items."""
-    if not actions:
-        print("\n[!] No Action Items Found!")
-        return
+        print(f"\nAction Items for Student: {student_id}")
+        self.print_divider()
+        for action in matches:
+            print("Action ID      :", action.action_id)
+            print("Description    :", action.description)
+            print("Due Date       :", action.due_date)
+            print("Follow-up Date :", action.follow_up_date)
+            print("Status         :", action.status)
+            self.print_divider()
 
-    print("\n" + "=" * 40)
-    print("          ALL ACTION ITEMS")
-    print("=" * 40)
-    for action in actions:
-        meeting_str = action.get("meeting_id") or "None (Standalone)"
-        print("\nAction ID      :", action["action_id"])
-        print("Student ID     :", action["student_id"])
-        print("Meeting ID     :", meeting_str)
-        print("Description    :", action["description"])
-        print("Assigned Date  :", action["assigned_date"])
-        print("Due Date       :", action["due_date"])
-        print("Follow-up Date :", action["follow_up_date"])
-        print("Status         :", action["status"])
-        print("-" * 40)
+    def handle_update_action(self):
+        action_id = self.prompt_non_empty("\nEnter Action ID to update (e.g. A101): ").upper()
+        action = self.manager.get_action(action_id)
 
+        if action is None:
+            print("\n[!] Action Item Not Found!")
+            return
 
-def search_actions():
-    """Search and display action items by Student ID."""
-    student_id = get_valid_input("\nEnter Student ID to search: ").upper()
-    matches = [a for a in actions if a["student_id"] == student_id]
-
-    if not matches:
-        print(f"\n[!] No Action Items Found for Student: {student_id}")
-        return
-
-    print(f"\nAction Items for Student: {student_id}")
-    print("-" * 40)
-    for action in matches:
-        print("Action ID      :", action["action_id"])
-        print("Description    :", action["description"])
-        print("Due Date       :", action["due_date"])
-        print("Follow-up Date :", action["follow_up_date"])
-        print("Status         :", action["status"])
-        print("-" * 40)
-
-
-def update_action():
-    """Update an action item's description, due date, or follow-up date."""
-    action_id = get_valid_input("\nEnter Action ID to update (e.g. A101): ").upper()
-    action = find_action(action_id)
-
-    if not action:
-        print("\n[!] Action Item Not Found!")
-        return
-
-    print("\n1. Update Description")
-    print("2. Update Due Date")
-    print("3. Update Follow-up Date")
-    choice = input("Enter your choice (1-3): ").strip()
-    assigned_date = date.fromisoformat(action["assigned_date"])
-
-    if choice == "1":
-        action["description"] = get_valid_input("Enter new description: ")
-    elif choice == "2":
-        action["due_date"] = str(get_valid_date("Enter new due date (YYYY-MM-DD): ", assigned_date))
-    elif choice == "3":
-        action["follow_up_date"] = str(get_valid_date("Enter new follow-up date (YYYY-MM-DD): ", assigned_date))
-    else:
-        print("\n[!] Invalid Choice!")
-        return
-
-    print("\n[✔] Action Item Updated Successfully!")
-
-
-def complete_action():
-    """Mark an action item as completed."""
-    action_id = get_valid_input("\nEnter Action ID to complete: ").upper()
-    action = find_action(action_id)
-
-    if not action:
-        print("\n[!] Action Item Not Found!")
-        return
-
-    if action["status"] == "Completed":
-        print("\n[!] Action Item is Already Completed!")
-        return
-
-    action["status"] = "Completed"
-    print("\n[✔] Action Item Marked as Completed Successfully!")
-
-
-def view_pending_actions():
-    """Display all pending action items."""
-    print("\n" + "=" * 40)
-    print("        PENDING ACTION ITEMS")
-    print("=" * 40)
-
-    pending = [a for a in actions if a["status"] == "Pending"]
-    if not pending:
-        print("\nNo Pending Action Items Found!")
-        return
-
-    for action in pending:
-        print("\nAction ID      :", action["action_id"])
-        print("Student ID     :", action["student_id"])
-        print("Description    :", action["description"])
-        print("Due Date       :", action["due_date"])
-        print("Follow-up Date :", action["follow_up_date"])
-        print("-" * 40)
-
-
-def view_completed_actions():
-    """Display all completed action items."""
-    print("\n" + "=" * 40)
-    print("       COMPLETED ACTION ITEMS")
-    print("=" * 40)
-
-    completed = [a for a in actions if a["status"] == "Completed"]
-    if not completed:
-        print("\nNo Completed Action Items Found!")
-        return
-
-    for action in completed:
-        print("\nAction ID   :", action["action_id"])
-        print("Student ID  :", action["student_id"])
-        print("Description :", action["description"])
-        print("Due Date    :", action["due_date"])
-        print("-" * 40)
-
-
-def get_overdue_actions():
-    """Identify and display overdue pending action items."""
-    today = date.today()
-    print("\n" + "=" * 40)
-    print("        OVERDUE ACTION ITEMS")
-    print("=" * 40)
-
-    found = False
-    for action in actions:
-        follow_up_date = date.fromisoformat(action["follow_up_date"])
-        if action["status"] == "Pending" and follow_up_date < today:
-            print("\nAction ID      :", action["action_id"])
-            print("Student ID     :", action["student_id"])
-            print("Description    :", action["description"])
-            print("Follow-up Date :", action["follow_up_date"])
-            print("Status         : OVERDUE")
-            print("-" * 40)
-            found = True
-
-    if not found:
-        print("\nNo Overdue Action Items Found!")
-
-
-# -------------------------------------------------------------
-# Module Submenu (called by main.py)
-# -------------------------------------------------------------
-
-def action_menu():
-    """Submenu loop for Action Item Management."""
-    while True:
-        print("\n" + "=" * 40)
-        print("       ACTION ITEM MANAGEMENT")
-        print("=" * 40)
-        print("1. Add Action Item")
-        print("2. View All Action Items")
-        print("3. Search Actions by Student ID")
-        print("4. Update Action Details")
-        print("5. Mark Action as Completed")
-        print("6. View Pending Actions")
-        print("7. View Completed Actions")
-        print("8. Back to Main Menu")
-        print("=" * 40)
-
-        choice = input("Enter your choice (1-8): ").strip()
+        print("\n1. Update Description")
+        print("2. Update Due Date")
+        print("3. Update Follow-up Date")
+        choice = input("Enter your choice (1-3): ").strip()
+        assigned_date = date.fromisoformat(action.assigned_date)
 
         if choice == "1":
-            create_action()
+            new_desc = self.prompt_non_empty("Enter new description: ")
+            _, message = self.manager.update_action(action_id, "description", new_desc)
+            print(message)
         elif choice == "2":
-            view_actions()
+            new_due = self.prompt_date("Enter new due date (YYYY-MM-DD): ", assigned_date)
+            _, message = self.manager.update_action(action_id, "due_date", new_due)
+            print(message)
         elif choice == "3":
-            search_actions()
-        elif choice == "4":
-            update_action()
-        elif choice == "5":
-            complete_action()
-        elif choice == "6":
-            view_pending_actions()
-        elif choice == "7":
-            view_completed_actions()
-        elif choice == "8":
-            print("\nReturning to Main Menu...")
-            break
+            new_follow = self.prompt_date("Enter new follow-up date (YYYY-MM-DD): ", assigned_date)
+            _, message = self.manager.update_action(action_id, "follow_up_date", new_follow)
+            print(message)
         else:
-            print("[!] Invalid choice! Please select 1 to 8.")
+            print("\n[!] Invalid Choice!")
+
+    def handle_complete_action(self):
+        action_id = self.prompt_non_empty("\nEnter Action ID to complete: ").upper()
+        _, message = self.manager.complete_action(action_id)
+        print(message)
+
+    def handle_view_pending(self):
+        self.print_header("PENDING ACTION ITEMS")
+        pending = self.manager.get_pending_actions()
+        if not pending:
+            print("\nNo Pending Action Items Found!")
+            return
+
+        for action in pending:
+            print("\nAction ID      :", action.action_id)
+            print("Student ID     :", action.student_id)
+            print("Description    :", action.description)
+            print("Due Date       :", action.due_date)
+            print("Follow-up Date :", action.follow_up_date)
+            self.print_divider()
+
+    def handle_view_completed(self):
+        self.print_header("COMPLETED ACTION ITEMS")
+        completed = self.manager.get_completed_actions()
+        if not completed:
+            print("\nNo Completed Action Items Found!")
+            return
+
+        for action in completed:
+            print("\nAction ID   :", action.action_id)
+            print("Student ID  :", action.student_id)
+            print("Description :", action.description)
+            print("Due Date    :", action.due_date)
+            self.print_divider()
